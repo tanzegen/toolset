@@ -1,6 +1,7 @@
 //! SSH 工具的 Tauri 命令：vault（主密码）、连接 CRUD/克隆/导入导出、会话生命周期。
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
@@ -12,6 +13,8 @@ use uuid::Uuid;
 use toolset_core::error::{AppError, AppResult};
 use toolset_core::sshconfig::{clone_connection, Connection, Secrets, VaultMeta};
 use toolset_core::vault::{self, KdfParams, SecretBlob};
+
+use crate::vault::VaultState;
 
 use super::client::{self, ConnParams};
 use super::{store, SessionCmd, SshFrame, SshState};
@@ -112,77 +115,61 @@ pub struct ImportResult {
     secrets_dropped: usize,
 }
 
-// ============================ vault ============================
+// ============================ vault（共享主密码，SSH 与 GitLab 等工具共用同一把）============================
+// 命令名暂沿用 ssh_vault_*（前端无需改动）；状态已落到共享 VaultState。
+// 接入 GitLab 前端时再统一改为通用 vault_* 命名（见 tasks Phase 5）。
 
 #[tauri::command]
-pub fn ssh_vault_status(state: State<SshState>) -> VaultStatus {
-    let store = state.store.lock().unwrap();
+pub fn ssh_vault_status(vault: State<Arc<VaultState>>) -> VaultStatus {
     VaultStatus {
-        has_master: store.vault.is_some(),
-        unlocked: state.key().is_some(),
+        has_master: vault.has_master(),
+        unlocked: vault.unlocked(),
     }
 }
 
 #[tauri::command]
-pub fn ssh_vault_set_master(state: State<SshState>, password: String) -> AppResult<()> {
-    if password.is_empty() {
-        return Err(AppError::Invalid("主密码不能为空".into()));
-    }
-    let mut store = state.store.lock().unwrap();
-    if store.vault.is_some() {
-        return Err(AppError::Invalid("主密码已设置（如需更换请用重置）".into()));
-    }
-    let kdf = KdfParams::generate();
-    let key = vault::derive_key(&password, &kdf)?;
-    let verifier = vault::make_verifier(&key)?;
-    store.vault = Some(VaultMeta { kdf, verifier });
-    store::save(&state.path, &store);
-    drop(store);
-    state.set_key(Some(key));
-    Ok(())
+pub fn ssh_vault_set_master(vault: State<Arc<VaultState>>, password: String) -> AppResult<()> {
+    vault.set_master(&password)
 }
 
 #[tauri::command]
-pub fn ssh_vault_unlock(state: State<SshState>, password: String) -> AppResult<bool> {
-    let meta = {
-        let store = state.store.lock().unwrap();
-        store.vault.clone()
-    };
-    let Some(meta) = meta else {
-        return Err(AppError::Invalid("尚未设置主密码".into()));
-    };
-    let key = vault::derive_key(&password, &meta.kdf)?;
-    if vault::check_verifier(&key, &meta.verifier) {
-        state.set_key(Some(key));
-        Ok(true)
-    } else {
-        Ok(false)
-    }
+pub fn ssh_vault_unlock(vault: State<Arc<VaultState>>, password: String) -> AppResult<bool> {
+    vault.unlock(&password)
 }
 
 #[tauri::command]
-pub fn ssh_vault_lock(state: State<SshState>) {
-    state.set_key(None);
+pub fn ssh_vault_lock(vault: State<Arc<VaultState>>) {
+    vault.lock();
 }
 
-/// 重置 vault：清空所有密码类字段（保留全部明文连接），重设新主密码。
+/// 重置 vault：清空所有工具的密文字段（保留明文连接），重设新主密码。
+/// 主密码全局共享，故 SSH 密码与 GitLab token 一并清空（旧密文在新主密码下不可解）。
 #[tauri::command]
-pub fn ssh_vault_reset(state: State<SshState>, new_password: String) -> AppResult<()> {
+pub fn ssh_vault_reset(
+    state: State<SshState>,
+    gitlab: State<crate::gitlab::GitlabState>,
+    vault: State<Arc<VaultState>>,
+    new_password: String,
+) -> AppResult<()> {
     if new_password.is_empty() {
         return Err(AppError::Invalid("主密码不能为空".into()));
     }
-    let mut store = state.store.lock().unwrap();
-    for c in store.connections.iter_mut() {
-        c.secret = Secrets::default();
+    {
+        let mut store = state.store.lock().unwrap();
+        for c in store.connections.iter_mut() {
+            c.secret = Secrets::default();
+        }
+        store::save(&state.path, &store);
     }
-    let kdf = KdfParams::generate();
-    let key = vault::derive_key(&new_password, &kdf)?;
-    let verifier = vault::make_verifier(&key)?;
-    store.vault = Some(VaultMeta { kdf, verifier });
-    store::save(&state.path, &store);
-    drop(store);
-    state.set_key(Some(key));
-    Ok(())
+    {
+        let mut gstore = gitlab.store.lock().unwrap();
+        for c in gstore.connections.iter_mut() {
+            c.token = None;
+            c.username = None;
+        }
+        crate::gitlab::store::save(&gitlab.path, &gstore);
+    }
+    vault.reset(&new_password)
 }
 
 // ============================ 连接 CRUD ============================
@@ -289,6 +276,7 @@ pub fn ssh_conn_clone(state: State<SshState>, id: String) -> AppResult<ConnView>
 #[tauri::command]
 pub fn ssh_conn_export_selected(
     state: State<SshState>,
+    vault_state: State<Arc<VaultState>>,
     ids: Vec<String>,
     path: String,
     new_master: Option<String>,
@@ -341,7 +329,8 @@ pub fn ssh_conn_export_selected(
     }
     out.vault = match new_vault {
         Some((_, meta)) => Some(meta),
-        None => store.vault.clone(),
+        // 不重设主密码：随行携带「当前」共享 vault 元信息（导入端用当前主密码恢复）。
+        None => vault_state.meta(),
     };
     out.manual_order = store.manual_order; // 让顺序随导出一同带出
 

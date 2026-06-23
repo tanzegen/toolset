@@ -20,6 +20,7 @@ import WsClient from "./tools/WsClient.svelte";
 import Password from "./tools/Password.svelte";
 import Crypto from "./tools/Crypto.svelte";
 import SshTerminal from "./tools/SshTerminal.svelte";
+import Gitlab from "./tools/Gitlab.svelte";
 import RsaKeys from "./tools/RsaKeys.svelte";
 import Hashing from "./tools/Hashing.svelte";
 
@@ -176,6 +177,14 @@ export const tools: ToolDef[] = [
     category: "网络",
     icon: "terminal",
     component: SshTerminal,
+  },
+  {
+    id: "gitlab",
+    name: "GitLab 仓库",
+    desc: "浏览群组/项目并搜索，批量在目标群组创建同名空仓（共用主密码）。",
+    category: "网络",
+    icon: "folder",
+    component: Gitlab,
   },
   {
     id: "password",

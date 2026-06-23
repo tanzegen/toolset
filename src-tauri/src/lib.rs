@@ -1,8 +1,10 @@
 //! Tauri 接入层：把 toolset-core 的纯函数包成 #[tauri::command] 并注册。
 //! 多数工具是无状态纯函数透传；SSH 终端、HTTP/WS 客户端是有状态工具，独立在 `ssh`/`net` 模块。
 
+mod gitlab;
 mod net;
 mod ssh;
+mod vault;
 
 use toolset_core::cron::CronResult;
 use toolset_core::crypto::RsaKeypair;
@@ -207,11 +209,20 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            use std::sync::Arc;
             use tauri::Manager;
             // 连接配置落在应用配置目录（不进仓库）。
             let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-            app.manage(ssh::SshState::new(dir.join("connections.json")));
+            let conn_path = dir.join("connections.json");
+            // 共享主密码保险箱：SSH 与 GitLab 等工具共用同一把主密码、同一解锁会话。
+            let vault = Arc::new(vault::VaultState::new(dir.join("vault.json")));
+            // 首启迁移：vault.json 尚无主密码元信息时，从旧 connections.json 的 vault 字段逐字采纳。
+            // KDF 参数原样保留 → 派生密钥不变 → 既有 SSH 密文无需重加密即可继续解密。
+            vault.migrate_from_legacy(ssh::store::load(&conn_path).vault);
+            app.manage(ssh::SshState::new(conn_path, vault.clone()));
+            app.manage(gitlab::GitlabState::new(dir.join("gitlab.json"), vault.clone()));
             app.manage(net::NetState::default());
+            app.manage(vault);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -269,6 +280,19 @@ pub fn run() {
             net::ws::ws_send,
             net::ws::ws_ping,
             net::ws::ws_close,
+            // —— GitLab 仓库工具 ——
+            gitlab::commands::gitlab_conn_list,
+            gitlab::commands::gitlab_conn_save,
+            gitlab::commands::gitlab_conn_delete,
+            gitlab::commands::gitlab_conn_set_active,
+            gitlab::commands::gitlab_test_connection,
+            gitlab::commands::gitlab_list_groups,
+            gitlab::commands::gitlab_list_target_groups,
+            gitlab::commands::gitlab_create_group,
+            gitlab::commands::gitlab_list_projects,
+            gitlab::commands::gitlab_search_projects,
+            gitlab::commands::gitlab_preflight,
+            gitlab::commands::gitlab_bulk_create,
             // —— SFTP 文件传输 ——
             ssh::sftp::sftp_open,
             ssh::sftp::sftp_home,

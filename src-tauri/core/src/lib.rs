@@ -6,6 +6,7 @@ pub mod util;
 pub mod crypto;
 pub mod cron;
 pub mod encoding;
+pub mod gitlabconfig;
 pub mod hashing;
 pub mod httpclient;
 pub mod json;
