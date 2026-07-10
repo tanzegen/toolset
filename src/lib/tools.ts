@@ -21,6 +21,7 @@ import Password from "./tools/Password.svelte";
 import Crypto from "./tools/Crypto.svelte";
 import SshTerminal from "./tools/SshTerminal.svelte";
 import Gitlab from "./tools/Gitlab.svelte";
+import Binlog from "./tools/Binlog.svelte";
 import RsaKeys from "./tools/RsaKeys.svelte";
 import Hashing from "./tools/Hashing.svelte";
 
@@ -121,6 +122,14 @@ export const tools: ToolDef[] = [
     category: "数据",
     icon: "filecode",
     component: JsonStruct,
+  },
+  {
+    id: "binlog",
+    name: "Binlog 追踪",
+    desc: "连 MySQL 选库表定位行，binlog 还原该行变更时间线，快照/增量双视图（共用主密码）。",
+    category: "数据",
+    icon: "database",
+    component: Binlog,
   },
   {
     id: "subnet",

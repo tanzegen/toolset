@@ -1,6 +1,7 @@
 //! Tauri 接入层：把 toolset-core 的纯函数包成 #[tauri::command] 并注册。
 //! 多数工具是无状态纯函数透传；SSH 终端、HTTP/WS 客户端是有状态工具，独立在 `ssh`/`net` 模块。
 
+mod binlog;
 mod gitlab;
 mod net;
 mod ssh;
@@ -221,6 +222,7 @@ pub fn run() {
             vault.migrate_from_legacy(ssh::store::load(&conn_path).vault);
             app.manage(ssh::SshState::new(conn_path, vault.clone()));
             app.manage(gitlab::GitlabState::new(dir.join("gitlab.json"), vault.clone()));
+            app.manage(binlog::BinlogState::new(dir.join("binlog.json"), vault.clone()));
             app.manage(net::NetState::default());
             app.manage(vault);
             Ok(())
@@ -293,6 +295,18 @@ pub fn run() {
             gitlab::commands::gitlab_search_projects,
             gitlab::commands::gitlab_preflight,
             gitlab::commands::gitlab_bulk_create,
+            // —— Binlog 变更追踪工具 ——
+            binlog::commands::binlog_conn_list,
+            binlog::commands::binlog_conn_save,
+            binlog::commands::binlog_conn_delete,
+            binlog::commands::binlog_conn_set_active,
+            binlog::commands::binlog_list_databases,
+            binlog::commands::binlog_list_tables,
+            binlog::commands::binlog_browse_rows,
+            binlog::commands::binlog_query,
+            binlog::commands::binlog_preflight,
+            binlog::commands::binlog_scan_start,
+            binlog::commands::binlog_scan_cancel,
             // —— SFTP 文件传输 ——
             ssh::sftp::sftp_open,
             ssh::sftp::sftp_home,

@@ -20,7 +20,11 @@
   class={cls}
   aria-hidden="true"
 >
-  {#if name === "clock"}
+  {#if name === "database"}
+    <ellipse cx="12" cy="5" rx="8" ry="3" />
+    <path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5" />
+    <path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" />
+  {:else if name === "clock"}
     <circle cx="12" cy="12" r="9" />
     <path d="M12 7v5l3 2" />
   {:else if name === "chip"}

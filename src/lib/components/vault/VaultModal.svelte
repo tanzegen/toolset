@@ -44,11 +44,11 @@
     </h2>
     <p class="mb-3 text-xs text-slate-400">
       {#if mode === "set"}
-        SSH 与 GitLab 共用这一把主密码，用于加密所有连接的密码 / 私钥 / token。无法找回——忘记将无法解密已存密钥。
+        SSH、GitLab 与 Binlog 共用这一把主密码，用于加密所有连接的密码 / 私钥 / token。无法找回——忘记将无法解密已存密钥。
       {:else if mode === "reset"}
         将清空所有已保存的密码 / 私钥 / token（连接本身保留），并设为新主密码。
       {:else}
-        输入主密码以解锁本次会话——一次解锁，SSH 与 GitLab 全局可用。
+        输入主密码以解锁本次会话——一次解锁，所有工具全局可用。
       {/if}
     </p>
     <!-- svelte-ignore a11y_autofocus -->

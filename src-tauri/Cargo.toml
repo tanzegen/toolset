@@ -38,6 +38,10 @@ tokio-tungstenite = { version = "0.24", default-features = false, features = ["c
 futures-util = "0.3"
 http = "1"
 
+# Binlog 工具：MySQL 查询 + binlog 复制流（同一依赖）。minimal-rust=纯 Rust flate2 后端，
+# binlog=行事件解码；不启任何 TLS 特性（首版不做 TLS），避开 rustls/aws-lc-rs 的 NASM 问题。
+mysql_async = { version = "0.37", default-features = false, features = ["minimal-rust", "binlog"] }
+
 dashmap = "6"
 tokio = { version = "1", features = ["macros", "sync", "rt", "net", "io-util", "time"] }
 uuid = { version = "1", features = ["v4"] }

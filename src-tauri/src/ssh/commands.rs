@@ -148,6 +148,7 @@ pub fn ssh_vault_lock(vault: State<Arc<VaultState>>) {
 pub fn ssh_vault_reset(
     state: State<SshState>,
     gitlab: State<crate::gitlab::GitlabState>,
+    binlog: State<crate::binlog::BinlogState>,
     vault: State<Arc<VaultState>>,
     new_password: String,
 ) -> AppResult<()> {
@@ -168,6 +169,13 @@ pub fn ssh_vault_reset(
             c.username = None;
         }
         crate::gitlab::store::save(&gitlab.path, &gstore);
+    }
+    {
+        let mut bstore = binlog.store.lock().unwrap();
+        for c in bstore.connections.iter_mut() {
+            c.password = None;
+        }
+        crate::binlog::store::save(&binlog.path, &bstore);
     }
     vault.reset(&new_password)
 }
