@@ -26,6 +26,9 @@ pub struct MysqlConn {
     /// 可选默认数据库：连接后自动定位到该库。
     #[serde(default, rename = "defaultDb", skip_serializing_if = "Option::is_none")]
     pub default_db: Option<String>,
+    /// 压缩传输（CLIENT_COMPRESS）：远程/弱网链路下可成倍加速 binlog 扫描；本地回环无收益。
+    #[serde(default)]
+    pub compress: bool,
 }
 
 /// 持久化根结构（落盘为 binlog.json）。
@@ -109,6 +112,7 @@ mod tests {
             username: "root".into(),
             password: None,
             default_db: None,
+            compress: false,
         }
     }
 
@@ -172,5 +176,13 @@ mod tests {
         assert_eq!(back.connections.len(), 1);
         assert_eq!(back.active_id.as_deref(), Some("a"));
         assert_eq!(back.find("a").unwrap().default_db.as_deref(), Some("app"));
+    }
+
+    #[test]
+    fn compress_defaults_false_for_legacy_json() {
+        // 存量 binlog.json 无 compress 字段：反序列化默认关闭
+        let json = r#"{"version":1,"connections":[{"id":"a","name":"n","host":"h","port":3306,"username":"u"}],"activeId":"a"}"#;
+        let store: MysqlStore = serde_json::from_str(json).unwrap();
+        assert!(!store.find("a").unwrap().compress);
     }
 }

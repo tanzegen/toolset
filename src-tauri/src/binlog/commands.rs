@@ -32,6 +32,7 @@ pub struct ConnView {
     username: String,
     default_db: Option<String>,
     has_password: bool,
+    compress: bool,
 }
 
 impl From<&MysqlConn> for ConnView {
@@ -44,6 +45,7 @@ impl From<&MysqlConn> for ConnView {
             username: c.username.clone(),
             default_db: c.default_db.clone(),
             has_password: c.password.is_some(),
+            compress: c.compress,
         }
     }
 }
@@ -65,6 +67,9 @@ pub struct ConnInput {
     username: String,
     #[serde(default)]
     default_db: Option<String>,
+    /// 压缩传输（远程库推荐）
+    #[serde(default)]
+    compress: bool,
 }
 
 /// 扫描启动响应：scan_id + 渲染所需的列/锚点元数据 + 实际扫描范围。
@@ -108,7 +113,7 @@ fn active_opts(state: &BinlogState) -> AppResult<Opts> {
             .ok_or_else(|| AppError::Invalid("未选择连接".into()))?
     };
     let pass = decrypt_password(&conn, state)?;
-    Ok(db::build_opts(&conn.host, conn.port, &conn.username, pass))
+    Ok(db::build_opts(&conn.host, conn.port, &conn.username, pass, conn.compress))
 }
 
 /// 在 Opts 上附加默认库（供用户 SQL 中的裸表名解析）。
@@ -168,7 +173,7 @@ pub async fn binlog_conn_save(
     };
 
     // 实连校验（连通性 + 登录）
-    let opts = db::build_opts(&conn.host, conn.port, &conn.username, pass_plain);
+    let opts = db::build_opts(&conn.host, conn.port, &conn.username, pass_plain, conn.compress);
     let mut probe = Conn::new(opts)
         .await
         .map_err(|e| AppError::Invalid(format!("连接校验失败：{e}")))?;
@@ -183,6 +188,7 @@ pub async fn binlog_conn_save(
         username: conn.username,
         password: pass_blob,
         default_db: conn.default_db.filter(|d| !d.is_empty()),
+        compress: conn.compress,
     };
     let view = ConnView::from(&c);
     let mut store = state.store.lock().unwrap();

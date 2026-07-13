@@ -11,6 +11,7 @@ export interface BinlogConnView {
   username: string;
   defaultDb: string | null;
   hasPassword: boolean;
+  compress: boolean;
 }
 
 export interface BinlogConnList {
@@ -25,6 +26,8 @@ export interface BinlogConnInput {
   port: number;
   username: string;
   defaultDb?: string | null;
+  /** 压缩传输（远程库推荐，可加速变更扫描） */
+  compress?: boolean;
 }
 
 /** 追踪锚点：主键，或退化的非空唯一键。 */

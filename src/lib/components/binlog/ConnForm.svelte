@@ -18,6 +18,7 @@
   let port = $state(conn?.port ?? 3306);
   let username = $state(conn?.username ?? "");
   let defaultDb = $state(conn?.defaultDb ?? "");
+  let compress = $state(conn?.compress ?? false);
   let password = $state("");
   let err = $state("");
 
@@ -48,6 +49,7 @@
       port,
       username: username.trim(),
       defaultDb: defaultDb.trim() ? defaultDb.trim() : null,
+      compress,
     };
     // 编辑留空 = 保持原密码；新建留空 = 无密码账号
     onsave(input, password ? password : isEdit ? undefined : "");
@@ -98,6 +100,10 @@
         <div class={cls.label}>默认数据库（可选）</div>
         <input bind:value={defaultDb} placeholder="连接后自动定位到该库" class="{cls.field} mt-1 font-mono" />
       </div>
+      <label class="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+        <input type="checkbox" class="accent-indigo-600" bind:checked={compress} />
+        压缩传输（远程库推荐，可加速变更扫描；本地连接无需勾选）
+      </label>
       <p class="text-[11px] text-slate-400">
         保存时会实连校验（SELECT 1）。密码经主密码加密存储；变更追踪需账号具备 REPLICATION SLAVE / REPLICATION CLIENT 权限。
       </p>

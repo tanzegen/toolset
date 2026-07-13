@@ -4,7 +4,7 @@
 //! 锚点比较的规范化在 `toolset_core::binlogscan`（按列类型），两侧走同一套规则。
 
 use mysql_async::prelude::*;
-use mysql_async::{Conn, Opts, OptsBuilder, Row, Value};
+use mysql_async::{Compression, Conn, Opts, OptsBuilder, Row, Value};
 use serde::Serialize;
 
 use toolset_core::binlogscan::{pick_anchor, Anchor, IndexColumn};
@@ -27,12 +27,14 @@ pub fn quote_ident(s: &str) -> String {
     format!("`{}`", s.replace('`', "``"))
 }
 
-pub fn build_opts(host: &str, port: u16, user: &str, pass: Option<String>) -> Opts {
+pub fn build_opts(host: &str, port: u16, user: &str, pass: Option<String>, compress: bool) -> Opts {
     OptsBuilder::default()
         .ip_or_hostname(host.to_string())
         .tcp_port(port)
         .user(Some(user.to_string()))
         .pass(pass)
+        // 压缩传输：行像文本压缩比高，远程扫描省数倍流量（实测本地回环零损耗）
+        .compression(if compress { Some(Compression::fast()) } else { None })
         .into()
 }
 

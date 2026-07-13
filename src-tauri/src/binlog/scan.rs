@@ -4,9 +4,15 @@
 //! - dump 起始服务器先发 fake Rotate（ts=0）再发目标文件 FDE（真实 ts）→ 探测取首个 ts≠0 事件；
 //! - 复制流到实时末尾会阻塞等新事件 → 以扫描启动时捕获的「末文件+大小」为硬终点；
 //! - 事件时间戳超过范围上限即停；范围起点之前的事件只计进度不解行。
+//!
+//! 性能（基准实测）：瓶颈在目标表行像的完整解码（串行约 25 MB/s），读流+事件解析可达
+//! 230 MB/s → 读流侧只判归属，行事件攒有界批切段送阻塞线程池并行解码，按段序发帧。
+
+use std::collections::HashMap;
+use std::sync::Arc;
 
 use futures_util::StreamExt;
-use mysql_async::binlog::events::{EventData, RowsEventData};
+use mysql_async::binlog::events::{Event, EventData, RowsEventData, TableMapEvent};
 use mysql_async::binlog::row::BinlogRow;
 use mysql_async::binlog::value::BinlogValue;
 use mysql_async::{BinlogStreamRequest, Conn, Opts, Value};
@@ -105,16 +111,128 @@ pub enum ScanFrame {
     Error { message: String },
 }
 
+// ============================ 并行解码流水线 ============================
+
+/// 单批事件数与字节上限（约束扫描期的瞬时内存占用）。
+const BATCH_MAX_EVENTS: usize = 1024;
+const BATCH_MAX_BYTES: usize = 16 * 1024 * 1024;
+
+/// 一个待解码的目标表行事件（读流侧只判归属，行解码在阻塞线程池做）。
+struct DecodeJob {
+    ev: Event,
+    tme: Arc<TableMapEvent<'static>>,
+    ts: u32,
+    file: String,
+    pos: u64,
+}
+
+type ChunkHandles = Vec<tauri::async_runtime::JoinHandle<Vec<ChangeEvent>>>;
+
+/// 把一批任务按顺序切成 ≤workers 个连续段并行解码；返回句柄按段序排列。
+fn spawn_decode(mut jobs: Vec<DecodeJob>, plan: &Arc<ScanPlan>, workers: usize) -> ChunkHandles {
+    let chunk = jobs.len().div_ceil(workers).max(1);
+    let mut handles = Vec::new();
+    while !jobs.is_empty() {
+        let rest = jobs.split_off(chunk.min(jobs.len()));
+        let part = std::mem::replace(&mut jobs, rest);
+        let plan = plan.clone();
+        handles.push(tauri::async_runtime::spawn_blocking(move || {
+            part.iter().flat_map(|j| decode_job(j, &plan)).collect()
+        }));
+    }
+    handles
+}
+
+/// 逐段回收解码结果并按序发帧（段序即事件序，时间线顺序与串行实现一致）。
+async fn drain(handles: ChunkHandles, ch: &Channel<ScanFrame>, emitted: &mut u32) {
+    for h in handles {
+        if let Ok(events) = h.await {
+            for event in events {
+                *emitted += 1;
+                let _ = ch.send(ScanFrame::Event { event });
+            }
+        }
+    }
+}
+
+/// 批轮转：先排空在飞批（保证帧序），再把当前批送入线程池。
+async fn rotate_batch(
+    inflight: &mut ChunkHandles,
+    batch: &mut Vec<DecodeJob>,
+    plan: &Arc<ScanPlan>,
+    workers: usize,
+    ch: &Channel<ScanFrame>,
+    emitted: &mut u32,
+) {
+    drain(std::mem::take(inflight), ch, emitted).await;
+    if !batch.is_empty() {
+        *inflight = spawn_decode(std::mem::take(batch), plan, workers);
+    }
+}
+
+/// 工作线程：解码一个行事件的全部行并做锚点匹配（扫描 CPU 的大头）。
+fn decode_job(job: &DecodeJob, plan: &ScanPlan) -> Vec<ChangeEvent> {
+    let mut out = Vec::new();
+    let Ok(Some(EventData::RowsEvent(re))) = job.ev.read_data() else {
+        return out;
+    };
+    let kind = match &re {
+        RowsEventData::WriteRowsEvent(_) => "insert",
+        RowsEventData::UpdateRowsEvent(_) => "update",
+        RowsEventData::DeleteRowsEvent(_) => "delete",
+        _ => return out, // v1 老事件与 PARTIAL_JSON 部分更新等：不处理
+    };
+    let tme = job.tme.as_ref();
+    // 行像是「紧凑存储」：只有 bitmap 置位的列才占一个下标
+    // （MINIMAL 行像仅含主键/变更列）。必须用 bitmap 把紧凑下标
+    // 映射回真实列下标，否则列会整体错位。
+    let ncols = tme.columns_count() as usize;
+    let before_idx: Vec<usize> = match re.columns_before_image() {
+        Some(bits) => (0..ncols)
+            .filter(|&i| bits.get(i).as_deref().copied().unwrap_or(false))
+            .collect(),
+        None => (0..ncols).collect(),
+    };
+    let after_idx: Vec<usize> = match re.columns_after_image() {
+        Some(bits) => (0..ncols)
+            .filter(|&i| bits.get(i).as_deref().copied().unwrap_or(false))
+            .collect(),
+        None => (0..ncols).collect(),
+    };
+    // 结构漂移 = 事件时刻的表列数 ≠ 当前表结构列数（RQ-016）
+    let drift = ncols != plan.col_names.len();
+    for r in re.rows(tme) {
+        let Ok((before, after)) = r else { continue };
+        // before 或 after 任一匹配即属于该锚点的时间线
+        // （覆盖「主键值被改走/改来」两个方向）
+        if row_matches(before.as_ref(), &before_idx, plan)
+            || row_matches(after.as_ref(), &after_idx, plan)
+        {
+            out.push(ChangeEvent {
+                ts: job.ts,
+                kind: kind.to_string(),
+                file: job.file.clone(),
+                pos: job.pos,
+                before: before.as_ref().map(|r| row_cells_binlog(r, &before_idx, ncols)),
+                after: after.as_ref().map(|r| row_cells_binlog(r, &after_idx, ncols)),
+                drift,
+            });
+        }
+    }
+    out
+}
+
 // ============================ 扫描主体 ============================
 
 /// 扫描任务入口：错误统一转 Error 帧（任务在后台 spawn，无处返回 Result）。
 pub async fn run_scan(opts: Opts, plan: ScanPlan, ch: Channel<ScanFrame>) {
+    let plan = Arc::new(plan);
     if let Err(e) = scan_inner(opts, &plan, &ch).await {
         let _ = ch.send(ScanFrame::Error { message: e.to_string() });
     }
 }
 
-async fn scan_inner(opts: Opts, plan: &ScanPlan, ch: &Channel<ScanFrame>) -> AppResult<()> {
+async fn scan_inner(opts: Opts, plan: &Arc<ScanPlan>, ch: &Channel<ScanFrame>) -> AppResult<()> {
     let bytes_total: u64 = plan.files.iter().map(|(_, s)| *s).sum();
     let start = plan
         .files
@@ -140,6 +258,13 @@ async fn scan_inner(opts: Opts, plan: &ScanPlan, ch: &Channel<ScanFrame>) -> App
     let mut ddl_seen: Vec<DdlHit> = Vec::new();
     let mut last_progress = 0u64;
     let table_up = plan.table.to_uppercase();
+    // 并行解码：读流侧只攒批，不解行
+    let workers = std::thread::available_parallelism()
+        .map_or(4, |n| n.get().saturating_sub(2).max(2));
+    let mut tmes: HashMap<u64, Arc<TableMapEvent<'static>>> = HashMap::new();
+    let mut batch: Vec<DecodeJob> = Vec::new();
+    let mut batch_bytes = 0usize;
+    let mut inflight: ChunkHandles = Vec::new();
 
     let _ = ch.send(ScanFrame::Progress {
         file: cur_file.clone(),
@@ -156,6 +281,9 @@ async fn scan_inner(opts: Opts, plan: &ScanPlan, ch: &Channel<ScanFrame>) -> App
         if ts != 0 && ts > plan.to_ts {
             break;
         }
+
+        // 本事件若属于目标表，记下其 TME（ev 在 match 里被借用，出作用域后再入批）
+        let mut job_tme: Option<Arc<TableMapEvent<'static>>> = None;
 
         match ev.read_data() {
             Ok(Some(EventData::RotateEvent(r))) => {
@@ -191,60 +319,24 @@ async fn scan_inner(opts: Opts, plan: &ScanPlan, ch: &Channel<ScanFrame>) -> App
                     }
                 }
             }
+            Ok(Some(EventData::TableMapEvent(t))) => {
+                // 维护目标表 TME 缓存（解码线程要长期持有，Arc 一份多用）：
+                // 同 table_id 的新 TME 覆盖旧值，非目标表移除即可
+                if t.database_name() == plan.db && t.table_name() == plan.table {
+                    tmes.insert(t.table_id(), Arc::new(t.into_owned()));
+                } else {
+                    tmes.remove(&t.table_id());
+                }
+            }
             Ok(Some(EventData::RowsEvent(re))) => {
                 if ts >= plan.from_ts {
                     if let Some(tme) = stream.get_tme(re.table_id()) {
                         if tme.database_name() == plan.db && tme.table_name() == plan.table {
-                            let kind = match &re {
-                                RowsEventData::WriteRowsEvent(_) => "insert",
-                                RowsEventData::UpdateRowsEvent(_) => "update",
-                                RowsEventData::DeleteRowsEvent(_) => "delete",
-                                _ => "", // v1 老事件与 PARTIAL_JSON 部分更新等：不处理
-                            };
-                            if !kind.is_empty() {
-                                // 行像是「紧凑存储」：只有 bitmap 置位的列才占一个下标
-                                // （MINIMAL 行像仅含主键/变更列）。必须用 bitmap 把紧凑下标
-                                // 映射回真实列下标，否则列会整体错位。
-                                let ncols = tme.columns_count() as usize;
-                                let before_idx: Vec<usize> = match re.columns_before_image() {
-                                    Some(bits) => (0..ncols)
-                                        .filter(|&i| bits.get(i).as_deref().copied().unwrap_or(false))
-                                        .collect(),
-                                    None => (0..ncols).collect(),
-                                };
-                                let after_idx: Vec<usize> = match re.columns_after_image() {
-                                    Some(bits) => (0..ncols)
-                                        .filter(|&i| bits.get(i).as_deref().copied().unwrap_or(false))
-                                        .collect(),
-                                    None => (0..ncols).collect(),
-                                };
-                                // 结构漂移 = 事件时刻的表列数 ≠ 当前表结构列数（RQ-016）
-                                let drift = ncols != plan.col_names.len();
-                                for r in re.rows(tme) {
-                                    let Ok((before, after)) = r else { continue };
-                                    // before 或 after 任一匹配即属于该锚点的时间线
-                                    // （覆盖「主键值被改走/改来」两个方向）
-                                    if row_matches(before.as_ref(), &before_idx, plan)
-                                        || row_matches(after.as_ref(), &after_idx, plan)
-                                    {
-                                        let event = ChangeEvent {
-                                            ts,
-                                            kind: kind.to_string(),
-                                            file: cur_file.clone(),
-                                            pos: log_pos,
-                                            before: before
-                                                .as_ref()
-                                                .map(|r| row_cells_binlog(r, &before_idx, ncols)),
-                                            after: after
-                                                .as_ref()
-                                                .map(|r| row_cells_binlog(r, &after_idx, ncols)),
-                                            drift,
-                                        };
-                                        events_emitted += 1;
-                                        let _ = ch.send(ScanFrame::Event { event });
-                                    }
-                                }
-                            }
+                            job_tme = Some(
+                                tmes.entry(re.table_id())
+                                    .or_insert_with(|| Arc::new(tme.clone()))
+                                    .clone(),
+                            );
                         }
                     }
                 }
@@ -253,10 +345,25 @@ async fn scan_inner(opts: Opts, plan: &ScanPlan, ch: &Channel<ScanFrame>) -> App
             _ => {}
         }
 
+        if let Some(tme) = job_tme {
+            batch_bytes += ev.data().len();
+            batch.push(DecodeJob { ev, tme, ts, file: cur_file.clone(), pos: log_pos });
+            if batch.len() >= BATCH_MAX_EVENTS || batch_bytes >= BATCH_MAX_BYTES {
+                batch_bytes = 0;
+                rotate_batch(&mut inflight, &mut batch, plan, workers, ch, &mut events_emitted).await;
+            }
+        }
+
         if log_pos > 0 {
             let done: u64 = plan.files[..cur_idx].iter().map(|(_, s)| *s).sum::<u64>() + log_pos;
             if done.saturating_sub(last_progress) >= 1024 * 1024 {
                 last_progress = done;
+                // 进度节拍顺带轮转小批：命中稀疏时事件也能近实时到达前端
+                if !batch.is_empty() || !inflight.is_empty() {
+                    batch_bytes = 0;
+                    rotate_batch(&mut inflight, &mut batch, plan, workers, ch, &mut events_emitted)
+                        .await;
+                }
                 let _ = ch.send(ScanFrame::Progress {
                     file: cur_file.clone(),
                     bytes_done: done.min(bytes_total),
@@ -269,6 +376,10 @@ async fn scan_inner(opts: Opts, plan: &ScanPlan, ch: &Channel<ScanFrame>) -> App
             }
         }
     }
+
+    // 收尾：排空在飞批与残批（顺序不变）
+    rotate_batch(&mut inflight, &mut batch, plan, workers, ch, &mut events_emitted).await;
+    drain(std::mem::take(&mut inflight), ch, &mut events_emitted).await;
 
     let _ = ch.send(ScanFrame::Done {
         events: events_emitted,
