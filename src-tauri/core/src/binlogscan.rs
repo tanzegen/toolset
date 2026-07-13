@@ -67,7 +67,8 @@ pub fn validate_select(sql: &str) -> AppResult<String> {
 
 /// 规范化比较形：SELECT 端与 binlog 端的列值分别映射到此形后比对锚点。
 /// 两侧必须走同一套构造函数，等值即认定同一行。
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Hash 供批量追踪用：锚点元组 → 下标的 HashMap，逐行 O(1) 命中判定。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum CanonValue {
     Null,
     /// 有符号/无符号整数统一收敛
@@ -284,6 +285,16 @@ mod tests {
             CanonValue::text_or_bytes(&[0xff, 0xfe]),
             CanonValue::Bytes(vec![0xff, 0xfe])
         );
+    }
+
+    #[test]
+    fn canon_tuple_hashmap_lookup_across_forms() {
+        // 批量追踪：锚点元组 → 下标；不同书写形（05 / 5、10.50 / 10.5）落到同一键
+        let mut map = std::collections::HashMap::new();
+        map.insert(vec![canon_from_input("05", "int"), canon_from_input("10.50", "decimal")], 0u32);
+        let key = vec![CanonValue::int(5), CanonValue::num("10.5")];
+        assert_eq!(map.get(&key).copied(), Some(0));
+        assert!(map.get(&vec![CanonValue::int(6), CanonValue::num("10.5")]).is_none());
     }
 
     #[test]

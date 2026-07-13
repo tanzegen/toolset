@@ -68,8 +68,8 @@ pub struct ScanPlan {
     pub col_types: Vec<String>,
     /// 锚点列在当前表结构中的下标
     pub anchor_idx: Vec<usize>,
-    /// 锚点期望值（已按列类型规范化）
-    pub anchor_canons: Vec<CanonValue>,
+    /// 批量锚点：规范化元组 → 请求中的下标（事件按此归组，RQ-018）
+    pub anchors: HashMap<Vec<CanonValue>, u32>,
     pub from_ts: u32,
     pub to_ts: u32,
     /// 参与扫描的文件（起始文件..=末文件，含捕获时大小）
@@ -87,6 +87,8 @@ pub struct ChangeEvent {
     pub kind: String,
     pub file: String,
     pub pos: u64,
+    /// 命中的锚点下标（批量追踪时前端按此分组展示）
+    pub anchor: u32,
     pub before: Option<Vec<CellView>>,
     pub after: Option<Vec<CellView>>,
     /// 事件列数与当前表结构不一致（结构漂移，列对位可能偏移，RQ-016）
@@ -203,18 +205,31 @@ fn decode_job(job: &DecodeJob, plan: &ScanPlan) -> Vec<ChangeEvent> {
     let drift = ncols != plan.col_names.len();
     for r in re.rows(tme) {
         let Ok((before, after)) = r else { continue };
-        // before 或 after 任一匹配即属于该锚点的时间线
-        // （覆盖「主键值被改走/改来」两个方向）
-        if row_matches(before.as_ref(), &before_idx, plan)
-            || row_matches(after.as_ref(), &after_idx, plan)
-        {
+        // before 或 after 任一命中即属于对应锚点的时间线
+        // （覆盖「主键值被改走/改来」两个方向）；两侧命中不同锚点时
+        // （被追踪的两个 id 之间改值）事件在两条时间线各记一笔
+        let bi = row_anchor_hit(before.as_ref(), &before_idx, plan);
+        let ai = row_anchor_hit(after.as_ref(), &after_idx, plan);
+        let hits: &[u32] = match (bi, ai) {
+            (Some(b), Some(a)) if b != a => &[b, a],
+            (Some(b), _) => &[b],
+            (None, Some(a)) => &[a],
+            (None, None) => &[],
+        };
+        if hits.is_empty() {
+            continue;
+        }
+        let b_cells = before.as_ref().map(|r| row_cells_binlog(r, &before_idx, ncols));
+        let a_cells = after.as_ref().map(|r| row_cells_binlog(r, &after_idx, ncols));
+        for &anchor in hits {
             out.push(ChangeEvent {
                 ts: job.ts,
                 kind: kind.to_string(),
                 file: job.file.clone(),
                 pos: job.pos,
-                before: before.as_ref().map(|r| row_cells_binlog(r, &before_idx, ncols)),
-                after: after.as_ref().map(|r| row_cells_binlog(r, &after_idx, ncols)),
+                anchor,
+                before: b_cells.clone(),
+                after: a_cells.clone(),
                 drift,
             });
         }
@@ -392,21 +407,20 @@ async fn scan_inner(opts: Opts, plan: &Arc<ScanPlan>, ch: &Channel<ScanFrame>) -
 // ============================ 锚点匹配与行像展示 ============================
 
 /// `real_idx`：行像紧凑下标 → 真实列下标 的映射（由列 bitmap 算出）。
-/// 锚点列必须出现在本行像中且值等于期望才算匹配（MINIMAL 的 after 像常缺主键，
-/// 此时靠 before 像匹配，语义不受影响）。
-fn row_matches(row: Option<&BinlogRow>, real_idx: &[usize], plan: &ScanPlan) -> bool {
-    let Some(row) = row else { return false };
-    plan.anchor_idx
-        .iter()
-        .zip(&plan.anchor_canons)
-        .all(|(&ai, expect)| {
-            real_idx.iter().position(|&r| r == ai).map_or(false, |compact| {
-                row.as_ref(compact).map_or(false, |bv| {
-                    canon_from_binlog(bv, plan.col_types.get(ai).map(String::as_str).unwrap_or(""))
-                        == *expect
-                })
-            })
-        })
+/// 锚点列必须全部出现在本行像中才能构成元组（MINIMAL 的 after 像常缺主键，
+/// 此时靠 before 像命中，语义不受影响）；返回命中的批量锚点下标。
+fn row_anchor_hit(row: Option<&BinlogRow>, real_idx: &[usize], plan: &ScanPlan) -> Option<u32> {
+    let row = row?;
+    let mut key = Vec::with_capacity(plan.anchor_idx.len());
+    for &ai in &plan.anchor_idx {
+        let compact = real_idx.iter().position(|&r| r == ai)?;
+        let bv = row.as_ref(compact)?;
+        key.push(canon_from_binlog(
+            bv,
+            plan.col_types.get(ai).map(String::as_str).unwrap_or(""),
+        ));
+    }
+    plan.anchors.get(&key).copied()
 }
 
 /// binlog 值 → 规范化比较形（与 core::canon_from_input 同规则，两侧等值即同一行）。

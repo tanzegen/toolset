@@ -105,7 +105,7 @@
 
   // —— 追踪面板 ——
   let showTrack = $state(false);
-  let anchorValues = $state<string[]>([]);
+  let anchorText = $state(""); // 一行一组锚点值；复合锚点按列序逗号分隔
   let fromInput = $state("");
   let toInput = $state("");
 
@@ -117,6 +117,10 @@
   let scanComments = $state<string[]>([]);
   let scanNarrowed = $state(false);
   let events = $state<BinlogChangeEvent[]>([]);
+  // 批量追踪：本次扫描的锚点组（下拉切换展示）与各组命中数
+  let scanAnchors = $state<string[][]>([]);
+  let selectedAnchor = $state(0);
+  let anchorCounts = $state<number[]>([]);
   let progress = $state<{ file: string; bytesDone: number; bytesTotal: number } | null>(null);
   let doneInfo = $state<{ events: number; stmtSkipped: number; ddlSeen: DdlHit[] } | null>(null);
   let scanError = $state("");
@@ -323,7 +327,7 @@
   }
   function openTrack(values: string[]) {
     if (!table?.anchor) return;
-    anchorValues = values;
+    anchorText = values.length ? values.join(", ") : "";
     if (!fromInput) fromInput = toLocalInput(new Date(Date.now() - 24 * 3600 * 1000));
     if (!toInput) toInput = toLocalInput(new Date());
     showTrack = true;
@@ -335,11 +339,34 @@
   }
   function trackManual() {
     if (!table?.anchor) return;
-    openTrack(table.anchor.columns.map(() => ""));
+    openTrack([]);
   }
+  // 批量锚点解析：一行一组，复合锚点按列序逗号拆分；字面重复静默去重；上限与后端一致
+  const MAX_ANCHOR_SETS = 500;
+  const anchorParse = $derived.by<{ sets: string[][]; err: string }>(() => {
+    const cols = table?.anchor?.columns.length ?? 0;
+    const sets: string[][] = [];
+    if (!cols) return { sets, err: "" };
+    const seen = new Set<string>();
+    const lines = anchorText.split("\n");
+    for (let n = 0; n < lines.length; n++) {
+      const t = lines[n].trim();
+      if (!t) continue;
+      const parts = cols === 1 ? [t] : t.split(",").map((s) => s.trim());
+      if (parts.length !== cols || parts.some((p) => p === "")) {
+        return { sets: [], err: `第 ${n + 1} 行需要 ${cols} 个值（按 ${table!.anchor!.columns.join(", ")} 逗号分隔）` };
+      }
+      const key = JSON.stringify(parts);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      sets.push(parts);
+    }
+    if (sets.length > MAX_ANCHOR_SETS) return { sets: [], err: `最多 ${MAX_ANCHOR_SETS} 组锚点值，请分批` };
+    return { sets, err: "" };
+  });
   const trackReady = $derived(
-    anchorValues.length > 0 &&
-      anchorValues.every((v) => v.trim() !== "") &&
+    anchorParse.sets.length > 0 &&
+      anchorParse.err === "" &&
       fromInput !== "" &&
       toInput !== "" &&
       new Date(fromInput).getTime() < new Date(toInput).getTime(),
@@ -352,9 +379,12 @@
     const toTs = Math.floor(new Date(toInput).getTime() / 1000);
     const theDb = db;
     const theTable = table.name;
-    const values = anchorValues.map((v) => v.trim());
+    const sets = anchorParse.sets;
 
     events = [];
+    scanAnchors = sets;
+    selectedAnchor = 0; // 默认展示第一组
+    anchorCounts = sets.map(() => 0);
     doneInfo = null;
     scanError = "";
     progress = null;
@@ -366,8 +396,10 @@
     const ch = new Channel<ScanFrame>();
     ch.onmessage = (f) => {
       if (f.type === "progress") progress = { file: f.file, bytesDone: f.bytesDone, bytesTotal: f.bytesTotal };
-      else if (f.type === "event") events.push(f.event);
-      else if (f.type === "done") {
+      else if (f.type === "event") {
+        events.push(f.event);
+        if (anchorCounts[f.event.anchor] !== undefined) anchorCounts[f.event.anchor]++;
+      } else if (f.type === "done") {
         doneInfo = { events: f.events, stmtSkipped: f.stmtSkipped, ddlSeen: f.ddlSeen };
         scanning = false;
       } else if (f.type === "error") {
@@ -376,7 +408,7 @@
       }
     };
     try {
-      const started = await binlog.scanStart(theDb, theTable, values, fromTs, toTs, ch);
+      const started = await binlog.scanStart(theDb, theTable, sets, fromTs, toTs, ch);
       scanId = started.scanId;
       scanCols = started.columns;
       scanComments = started.comments;
@@ -404,7 +436,11 @@
   }
 
   // —— 时间线渲染 ——
-  const visibleEvents = $derived(events.slice(0, renderLimit));
+  // 当前锚点组的事件（单组扫描即全部，行为与批量前一致）
+  const groupEvents = $derived(
+    scanAnchors.length > 1 ? events.filter((e) => e.anchor === selectedAnchor) : events,
+  );
+  const visibleEvents = $derived(groupEvents.slice(0, renderLimit));
   function changedIdx(e: BinlogChangeEvent): number[] {
     if (!e.before || !e.after) return [];
     const n = Math.max(e.before.length, e.after.length);
@@ -428,7 +464,7 @@
   const snapshots = $derived.by<SnapEntry[]>(() => {
     if (viewMode !== "snapshot") return [];
     let prev: CellView[] | null = null;
-    return events.slice(0, renderLimit).map((e) => {
+    return groupEvents.slice(0, renderLimit).map((e) => {
       let cells: CellView[] | null;
       if (e.kind === "delete") cells = null;
       else {
@@ -605,7 +641,7 @@
           <button
             class="{cls.btnPrimary} shrink-0 px-2 py-1 text-xs"
             disabled={!table?.anchor}
-            title={table ? (table.anchor ? "手动输入锚点值发起追踪（可溯源已删除的行）" : "该表无锚点，不支持追踪") : "先选择表"}
+            title={table ? (table.anchor ? "手动输入锚点值发起追踪（支持批量，一行一组；可溯源已删除的行）" : "该表无锚点，不支持追踪") : "先选择表"}
             onclick={trackManual}
           >
             手动锚点追踪
@@ -760,13 +796,21 @@
       </p>
 
       <div class="min-h-0 flex-1 space-y-3 overflow-y-auto">
-        <div class="space-y-2">
-          {#each table.anchor.columns as col, i (col)}
-            <div>
-              <div class={cls.label}>{col}</div>
-              <input bind:value={anchorValues[i]} placeholder="锚点值（必填）" class="{cls.field} mt-1 font-mono" />
-            </div>
-          {/each}
+        <div>
+          <div class={cls.label}>锚点值（{table.anchor.columns.join(", ")}）· 一行一组，可批量</div>
+          <textarea
+            bind:value={anchorText}
+            rows="4"
+            placeholder={table.anchor.columns.length === 1
+              ? "一行一个值，可粘贴多行批量追踪，例如：\n1001\n1002"
+              : `一行一组，按 ${table.anchor.columns.join(", ")} 顺序逗号分隔，例如：\n1, a\n2, b`}
+            class="{cls.field} mt-1 font-mono"
+          ></textarea>
+          {#if anchorParse.err}
+            <p class="mt-1 text-[11px] text-red-500">{anchorParse.err}</p>
+          {:else if anchorParse.sets.length > 1}
+            <p class="mt-1 text-[11px] text-slate-400">将批量追踪 {anchorParse.sets.length} 组锚点，结果可按组切换查看。</p>
+          {/if}
         </div>
         <div class="flex gap-2">
           <div class="flex-1">
@@ -821,6 +865,18 @@
       <div class="mb-2 flex items-center gap-2">
         <h2 class="text-base font-semibold text-slate-800 dark:text-slate-100">变更时间线</h2>
         <span class="truncate font-mono text-xs text-slate-400">{db}.{table?.name}</span>
+        {#if scanAnchors.length > 1}
+          <select
+            class="max-w-56 rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-xs text-slate-700 outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            bind:value={selectedAnchor}
+            onchange={() => (renderLimit = 200)}
+            title="切换展示的锚点（{table?.anchor?.columns.join(', ')}）"
+          >
+            {#each scanAnchors as s, i (i)}
+              <option value={i}>{s.join(", ")}（{anchorCounts[i] ?? 0} 条）</option>
+            {/each}
+          </select>
+        {/if}
         <div class="ml-auto flex items-center gap-1 rounded-lg border border-slate-200 p-0.5 text-xs dark:border-slate-700">
           <button
             class="rounded-md px-2 py-0.5 {viewMode === 'diff' ? 'bg-indigo-600 text-white' : 'text-slate-500 hover:text-indigo-500'}"
@@ -883,9 +939,15 @@
 
       <!-- 事件列表 -->
       <div class="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
-        {#if events.length === 0}
+        {#if groupEvents.length === 0}
           <p class="px-3 py-10 text-center text-sm text-slate-400">
-            {scanning ? "扫描中，暂无命中…" : scanError ? "" : "无变更记录：所选时间范围内该行没有 INSERT / UPDATE / DELETE 事件"}
+            {scanning
+              ? "扫描中，暂无命中…"
+              : scanError
+                ? ""
+                : events.length > 0
+                  ? "该锚点在所选范围内无命中（可用上方下拉切换其他锚点）"
+                  : "无变更记录：所选时间范围内该行没有 INSERT / UPDATE / DELETE 事件"}
           </p>
         {:else if viewMode === "diff"}
           {#each visibleEvents as e, i (i)}
@@ -957,10 +1019,10 @@
             </div>
           {/each}
         {/if}
-        {#if events.length > renderLimit}
+        {#if groupEvents.length > renderLimit}
           <div class="py-2 text-center">
             <button class="{cls.btn} px-3 py-1 text-xs" onclick={() => (renderLimit += 200)}>
-              加载更多（已显示 {Math.min(renderLimit, events.length)} / {events.length}）
+              加载更多（已显示 {Math.min(renderLimit, groupEvents.length)} / {groupEvents.length}）
             </button>
           </div>
         {/if}

@@ -75,6 +75,8 @@ export interface BinlogChangeEvent {
   kind: "insert" | "update" | "delete";
   file: string;
   pos: number;
+  /** 命中的锚点下标（对应发起扫描时的 anchorSets 顺序，批量追踪按此分组） */
+  anchor: number;
   before: CellView[] | null;
   after: CellView[] | null;
   drift: boolean;
@@ -120,10 +122,10 @@ export const binlog = {
   scanStart: (
     db: string,
     table: string,
-    anchorValues: string[],
+    anchorSets: string[][],
     fromTs: number,
     toTs: number,
     channel: Channel<ScanFrame>,
-  ) => invoke<ScanStarted>("binlog_scan_start", { db, table, anchorValues, fromTs, toTs, channel }),
+  ) => invoke<ScanStarted>("binlog_scan_start", { db, table, anchorSets, fromTs, toTs, channel }),
   scanCancel: (scanId: string) => invoke<void>("binlog_scan_cancel", { scanId }),
 };

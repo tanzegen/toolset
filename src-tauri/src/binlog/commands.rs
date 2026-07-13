@@ -1,6 +1,8 @@
 //! Binlog 工具的 Tauri 命令：连接 CRUD/校验、库表浏览、行浏览/受限 SELECT、预检、扫描启停。
 //! 密码加解密复用共享 `VaultState` 的密钥；未解锁时返回哨兵 `__VAULT_LOCKED__`，前端弹主密码框后重试。
 
+use std::collections::HashMap;
+
 use mysql_async::prelude::*;
 use mysql_async::{Conn, Opts, OptsBuilder, Row};
 use serde::{Deserialize, Serialize};
@@ -8,7 +10,7 @@ use tauri::ipc::Channel;
 use tauri::State;
 use uuid::Uuid;
 
-use toolset_core::binlogscan::{canon_from_input, clamp_range, validate_select, ClampResult};
+use toolset_core::binlogscan::{canon_from_input, clamp_range, validate_select, CanonValue, ClampResult};
 use toolset_core::error::{AppError, AppResult};
 use toolset_core::mysqlconfig::MysqlConn;
 use toolset_core::vault;
@@ -19,6 +21,8 @@ use super::{store, BinlogState};
 
 /// 密码字段名：参与密文 AAD，加解密两侧必须一致。
 const F_PASSWORD: &str = "password";
+/// 批量追踪单次锚点组数上限（匹配为 O(1) 查表，上限只为约束下拉与内存规模）。
+const MAX_ANCHOR_SETS: usize = 500;
 
 // ============================ DTO ============================
 
@@ -276,7 +280,7 @@ pub async fn binlog_scan_start(
     state: State<'_, BinlogState>,
     db: String,
     table: String,
-    anchor_values: Vec<String>,
+    anchor_sets: Vec<Vec<String>>,
     from_ts: u32,
     to_ts: u32,
     channel: Channel<ScanFrame>,
@@ -288,12 +292,23 @@ pub async fn binlog_scan_start(
     let anchor = db::table_anchor(&mut conn, &db, &table)
         .await?
         .ok_or_else(|| AppError::Invalid("该表没有主键或非空唯一键，不支持追踪".into()))?;
-    if anchor_values.len() != anchor.columns.len() {
+    if anchor_sets.is_empty() {
+        return Err(AppError::Invalid("至少提供一组锚点值".into()));
+    }
+    if anchor_sets.len() > MAX_ANCHOR_SETS {
         return Err(AppError::Invalid(format!(
-            "锚点值数量不符：需要 {} 个（{}）",
-            anchor.columns.len(),
-            anchor.columns.join(", ")
+            "批量追踪最多 {MAX_ANCHOR_SETS} 组锚点值，请分批"
         )));
+    }
+    for (n, set) in anchor_sets.iter().enumerate() {
+        if set.len() != anchor.columns.len() {
+            return Err(AppError::Invalid(format!(
+                "第 {} 组锚点值数量不符：需要 {} 个（{}）",
+                n + 1,
+                anchor.columns.len(),
+                anchor.columns.join(", ")
+            )));
+        }
     }
     let cols = db::table_columns(&mut conn, &db, &table).await?;
     let col_names: Vec<String> = cols.iter().map(|c| c.name.clone()).collect();
@@ -307,11 +322,22 @@ pub async fn binlog_scan_start(
             .ok_or_else(|| AppError::Invalid(format!("锚点列 {c} 不在表结构中")))?;
         anchor_idx.push(i);
     }
-    let anchor_canons = anchor_idx
-        .iter()
-        .zip(&anchor_values)
-        .map(|(&i, v)| canon_from_input(v, &col_types[i]))
-        .collect();
+    // 规范化元组 → 请求下标；不同书写形（05/5、10.50/10.5）等价，重复直接拒绝，
+    // 否则后一组的时间线会静默为空
+    let mut anchors: HashMap<Vec<CanonValue>, u32> = HashMap::with_capacity(anchor_sets.len());
+    for (n, set) in anchor_sets.iter().enumerate() {
+        let key: Vec<CanonValue> = anchor_idx
+            .iter()
+            .zip(set)
+            .map(|(&i, v)| canon_from_input(v, &col_types[i]))
+            .collect();
+        if anchors.insert(key, n as u32).is_some() {
+            return Err(AppError::Invalid(format!(
+                "第 {} 组锚点值与更早的一组等价（重复），请去重后重试",
+                n + 1
+            )));
+        }
+    }
 
     // binlog 文件清单 + 保留起点 + 范围夹取（RQ-008）
     let logs: Vec<Row> = conn.query("SHOW BINARY LOGS").await.map_err(db::db_err)?;
@@ -351,7 +377,7 @@ pub async fn binlog_scan_start(
         col_names: col_names.clone(),
         col_types,
         anchor_idx,
-        anchor_canons,
+        anchors,
         from_ts: from,
         to_ts: to,
         files,
