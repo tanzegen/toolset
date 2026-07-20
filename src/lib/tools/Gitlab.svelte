@@ -86,7 +86,7 @@
   let copyParentSelected = $state(false);
   let copyParentId = $state<number | null>(null);
   let preflight = $state<PreflightSplit | null>(null);
-  let initReadme = $state(false);
+  let initReadme = $state(true);
   // 预检/确认对两条流程通用：projects=批量复制选中项目，groupCopy=复制整个群组。
   let flowMode = $state<"projects" | "groupCopy">("projects");
   let pendingSources = $state<SourceProject[]>([]);
