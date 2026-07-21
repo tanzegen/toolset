@@ -160,6 +160,13 @@ export interface RsaKeypair {
   private_pem: string;
 }
 
+export interface UpdateInfo {
+  current: string;
+  latest: string;
+  url: string;
+  notes: string;
+}
+
 export const api = {
   timestampConvert: (input: string, unit: string, tz: string) =>
     invoke<TimestampResult>("timestamp_convert", { input, unit, tz }),
@@ -221,6 +228,10 @@ export const api = {
     invoke<RsaKeypair>("rsa_generate", { bits }),
   zhConvert: (text: string, target: string) =>
     invoke<string>("zh_convert", { text, target }),
+
+  // 有新版本返回 UpdateInfo，已是最新返回 null
+  updateCheck: () => invoke<UpdateInfo | null>("update_check"),
+  updateOpen: (url: string) => invoke<void>("update_open", { url }),
 };
 
 /** 把 invoke 抛出的错误（后端序列化的字符串）规整为消息文本。 */

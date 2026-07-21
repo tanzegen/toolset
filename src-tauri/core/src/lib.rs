@@ -23,4 +23,5 @@ pub mod subnet;
 pub mod textdiff;
 pub mod timestamp;
 pub mod vault;
+pub mod version;
 pub mod zhconvert;

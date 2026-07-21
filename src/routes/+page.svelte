@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import Sidebar from "../lib/components/Sidebar.svelte";
+  import UpdateModal from "../lib/components/UpdateModal.svelte";
   import { appState } from "../lib/state.svelte";
   import { tools } from "../lib/tools";
 
@@ -36,3 +37,5 @@
     {/each}
   </main>
 </div>
+
+<UpdateModal />

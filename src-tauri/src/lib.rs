@@ -5,6 +5,7 @@ mod binlog;
 mod gitlab;
 mod net;
 mod ssh;
+mod update;
 mod vault;
 
 use toolset_core::cron::CronResult;
@@ -307,6 +308,9 @@ pub fn run() {
             binlog::commands::binlog_preflight,
             binlog::commands::binlog_scan_start,
             binlog::commands::binlog_scan_cancel,
+            // —— 自动更新检查 ——
+            update::update_check,
+            update::update_open,
             // —— SFTP 文件传输 ——
             ssh::sftp::sftp_open,
             ssh::sftp::sftp_home,
