@@ -1,7 +1,6 @@
 <script lang="ts">
-  import { onDestroy, tick } from "svelte";
+  import { onDestroy } from "svelte";
   import { Channel } from "@tauri-apps/api/core";
-  import { readText } from "@tauri-apps/plugin-clipboard-manager";
   import { cls } from "../ui";
   import { persist } from "../persist.svelte";
   import Icon from "../components/Icon.svelte";
@@ -146,18 +145,6 @@
     if (url.trim() && !savedUrls.includes(url.trim())) savedUrls.unshift(url.trim());
   }
 
-  // 部分环境下 WebView2 的原生 Ctrl+V 会被系统层（输入法剪贴板钩子等）截走，
-  // 这里显式接管：经 Rust 侧剪贴板插件读文本插入光标处，保证粘贴一定可用；
-  // 配合 keydown 里的 preventDefault，原生路径可用的机器也不会贴两次。
-  async function pasteFromClipboard(ta: HTMLTextAreaElement) {
-    const text = await readText().catch(() => "");
-    if (!text) return;
-    const start = ta.selectionStart;
-    input = input.slice(0, start) + text + input.slice(ta.selectionEnd);
-    await tick();
-    ta.selectionStart = ta.selectionEnd = start + text.length;
-  }
-
   onDestroy(() => {
     if (sessionId) net.wsClose(sessionId);
   });
@@ -279,15 +266,7 @@
       <textarea
         bind:value={input}
         rows="2"
-        onkeydown={(e) => {
-          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-            e.preventDefault();
-            send();
-          } else if (e.key.toLowerCase() === "v" && (e.ctrlKey || e.metaKey)) {
-            e.preventDefault();
-            pasteFromClipboard(e.currentTarget);
-          }
-        }}
+        onkeydown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } }}
         placeholder={sendMode === "text" ? "消息内容（Ctrl+Enter 发送）" : "hex，如 48656c6c6f（Ctrl+Enter 发送）"}
         class="{cls.field} min-w-0 flex-1 font-mono text-xs"
       ></textarea>
