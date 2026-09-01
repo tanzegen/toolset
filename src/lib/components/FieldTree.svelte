@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { type FieldNode, leafPaths } from "../jsonfields";
-  import Self from "./JsonFieldTree.svelte"; // 自引用以递归渲染子树
+  import { type FieldNode, leafPaths } from "../fieldtree";
+  import Self from "./FieldTree.svelte"; // 自引用以递归渲染子树
 
   let {
     nodes,

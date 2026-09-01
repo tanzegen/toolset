@@ -24,4 +24,7 @@ pub mod textdiff;
 pub mod timestamp;
 pub mod vault;
 pub mod version;
+pub mod xml;
+pub mod xmljson;
+pub mod xmlstruct;
 pub mod zhconvert;

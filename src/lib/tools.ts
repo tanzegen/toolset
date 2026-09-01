@@ -5,6 +5,9 @@ import Cron from "./tools/Cron.svelte";
 import HexFloat from "./tools/HexFloat.svelte";
 import BaseConverter from "./tools/BaseConverter.svelte";
 import Json from "./tools/Json.svelte";
+import Xml from "./tools/Xml.svelte";
+import XmlStruct from "./tools/XmlStruct.svelte";
+import XmlJson from "./tools/XmlJson.svelte";
 import Encoding from "./tools/Encoding.svelte";
 import Regex from "./tools/Regex.svelte";
 import Naming from "./tools/Naming.svelte";
@@ -76,6 +79,14 @@ export const tools: ToolDef[] = [
     component: Json,
   },
   {
+    id: "xml",
+    name: "XML 工具",
+    desc: "格式化、压缩、树视图、字段提取（错误带行列定位）。",
+    category: "文本",
+    icon: "angles",
+    component: Xml,
+  },
+  {
     id: "encoding",
     name: "Base64 / URL",
     desc: "Base64（标准 / URL-safe）与 URL 百分号编解码。",
@@ -122,6 +133,22 @@ export const tools: ToolDef[] = [
     category: "数据",
     icon: "filecode",
     component: JsonStruct,
+  },
+  {
+    id: "xmlstruct",
+    name: "XML 转结构",
+    desc: "XML 推断类型，生成 Go / TS / Rust 结构。",
+    category: "数据",
+    icon: "filetags",
+    component: XmlStruct,
+  },
+  {
+    id: "xmljson",
+    name: "XML ↔ JSON",
+    desc: "按固定映射双向转换（@属性、#text、同名元素成数组）。",
+    category: "数据",
+    icon: "exchange",
+    component: XmlJson,
   },
   {
     id: "binlog",

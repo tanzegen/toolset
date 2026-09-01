@@ -11,13 +11,16 @@
 | Cron 表达式 | 解析 5/6 字段 cron，字段拆解 + 预测未来 N 次运行（按时区） |
 | Hex / Float | IEEE 754 位模式 ↔ 浮点（32/64 位），含符号·阶码·尾数拆解与整数解释 |
 | 进制转换 | 二/八/十/十六进制互转，按位宽（8/16/32/64）给出有符号/无符号与位视图 |
-| JSON 工具 | 格式化（2/4 空格）、压缩、校验（错误带行列） |
+| JSON 工具 | 格式化（2/4 空格）、压缩、树视图、字段提取（勾选字段拼成新 JSON），错误带行列 |
+| XML 工具 | 格式化（2/4 空格）、压缩、树视图、字段提取（勾选元素/属性拼成新 XML），错误带行列；保留注释与 CDATA，尊重 `xml:space="preserve"` |
 | Base64 / URL | Base64 标准与 URL-safe、URL 百分号编解码，全 UTF-8 |
 | 正则测试器 | 实时匹配、捕获组、替换预览（RE2 语义，flags i/m/s/x） |
 | 命名风格转换 | camel / Pascal / snake / SCREAMING / kebab / Train / Title 互转 |
 | 文本 Diff | 行级 LCS 比较，高亮新增/删除（自实现，无第三方依赖） |
 | 简繁转换 | 词组级简繁/地区词转换（简体/繁体/台湾/香港），基于 MediaWiki + OpenCC 规则 |
 | JSON 转结构 | 递归推断类型，生成 Go struct / TS interface / Rust struct |
+| XML 转结构 | 按元素形状与文本推断类型，生成 Go struct（`encoding/xml` 标签）/ TS interface / Rust struct |
+| XML ↔ JSON | 固定映射双向转换：属性 `@name`、元素文本 `#text`、同名兄弟元素成数组，值按字符串保留 |
 | 子网计算器 | CIDR / IP+掩码解析，网络·广播·可用范围·掩码，IPv4 完整 + IPv6 基本 |
 | 内网 IP | 枚举本机网卡地址与主用出口 IP（纯本地，不联网） |
 | 公网 IP | 检测当前公网出口 IP（回显服务，端点可配置，需联网） |
@@ -40,6 +43,9 @@ toolset/
 │  ├─ app.css                 Tailwind 入口与基础样式
 │  └─ lib/
 │     ├─ ipc.ts               通用工具命令的强类型封装（invoke）
+│     ├─ xml.ts               XML 前端模型：DOMParser 解析 + 字段树（驱动树视图与勾选）
+│     ├─ fieldtree.ts         字段勾选树的共享模型（JSON / XML 字段提取共用）
+│     ├─ jsonfields.ts        JSON 字段树推断
 │     ├─ ssh.ts               SSH/SFTP/本地终端 命令与流式 Channel 封装
 │     ├─ net.ts               HTTP / WebSocket 客户端命令封装
 │     ├─ keys.svelte.ts       SSH 终端快捷键管理（长键/短键，可改可持久化）
@@ -49,14 +55,16 @@ toolset/
 │     ├─ tools.ts             工具注册表（新增工具只改这一处）
 │     ├─ ui.ts                共享 Tailwind 类名片段
 │     ├─ components/          Sidebar / ToolPanel / SegmentedControl / ResultRow / Stepper /
-│     │  │                    CopyButton / Icon / ComboBox / TzSelect / JsonTree / RsaKeygen
+│     │  │                    CopyButton / Icon / ComboBox / TzSelect / RsaKeygen /
+│     │  │                    JsonTree / XmlTree / FieldTree（JSON 与 XML 共用勾选树）
 │     │  └─ ssh/              ConnForm / TermView(xterm.js) / SftpPanel / ContextMenu / KeyBindings
 │     └─ tools/               各工具视图组件（含 SshTerminal / HttpClient / WsClient）
 ├─ src-tauri/                 后端（Rust）
 │  ├─ core/                   toolset-core：纯逻辑 + 单测（无 GUI/Tauri 依赖）
 │  │  └─ src/                 error/util/timestamp/cron/numeric/encoding/json/jsonstruct/
-│  │                          naming/textdiff/regextool/subnet/localip/hashing/password/
-│  │                          zhconvert/crypto/vault/sshconfig/httpclient
+│  │                          xml/xmlstruct/xmljson/naming/textdiff/regextool/subnet/
+│  │                          localip/hashing/password/zhconvert/crypto/vault/
+│  │                          sshconfig/httpclient
 │  ├─ src/lib.rs              #[tauri::command] 薄包装 + 应用装配（含 WebView2 省内存参数）
 │  ├─ src/ssh/                SSH 有状态层：会话管理 + russh 客户端 + SFTP + 本地终端(ConPTY)
 │  ├─ src/net/               HTTP 有状态层：reqwest 请求 + tokio-tungstenite WebSocket 会话
@@ -104,7 +112,8 @@ rustup default stable-x86_64-pc-windows-gnu
 ## 验证方式
 
 - **后端单测**：`cargo test` 覆盖关键向量（π 的 IEEE754 位模式 `0x40490FDB`/`0x400921FB54442D18`、
-  时间戳四单位识别与时区换算、进制有/无符号、Base64/URL 往返、`SHA256("abc")`、JSON 格式化/校验）。
+  时间戳四单位识别与时区换算、进制有/无符号、Base64/URL 往返、`SHA256("abc")`、JSON 格式化/校验、
+  XML 格式化/压缩/字段投影与 XML↔JSON 往返）。
 - **运行验证**：`npm run tauri dev` 启动后逐工具手测；任务管理器确认空闲内存远低于“几百 MB”。
 - **构建验证**：`npm run tauri build` 产物可独立运行，记录二进制体积与内存实测值。
 

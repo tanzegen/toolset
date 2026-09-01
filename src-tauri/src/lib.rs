@@ -23,7 +23,7 @@ use toolset_core::textdiff::DiffResult;
 use toolset_core::timestamp::TimestampResult;
 use toolset_core::{
     crypto, cron, encoding, hashing, json, jsonstruct, localip, naming, numeric, password,
-    regextool, subnet, textdiff, timestamp, zhconvert,
+    regextool, subnet, textdiff, timestamp, xml, xmljson, xmlstruct, zhconvert,
 };
 
 #[tauri::command]
@@ -99,6 +99,36 @@ fn json_validate(input: String) -> JsonValidateResult {
 #[tauri::command]
 fn json_pick(input: String, paths: Vec<String>) -> AppResult<String> {
     json::json_pick(input, paths)
+}
+
+#[tauri::command]
+fn xml_format(input: String, indent: u8) -> AppResult<String> {
+    xml::xml_format(input, indent)
+}
+
+#[tauri::command]
+fn xml_minify(input: String) -> AppResult<String> {
+    xml::xml_minify(input)
+}
+
+#[tauri::command]
+fn xml_pick(input: String, paths: Vec<String>) -> AppResult<String> {
+    xml::xml_pick(input, paths)
+}
+
+#[tauri::command]
+fn xml_to_struct(xml: String, lang: String, root_name: String) -> AppResult<String> {
+    xmlstruct::xml_to_struct(xml, lang, root_name)
+}
+
+#[tauri::command]
+fn xml_to_json(input: String, indent: u8) -> AppResult<String> {
+    xmljson::xml_to_json(input, indent)
+}
+
+#[tauri::command]
+fn json_to_xml(input: String, indent: u8) -> AppResult<String> {
+    xmljson::json_to_xml(input, indent)
 }
 
 #[tauri::command]
@@ -244,6 +274,12 @@ pub fn run() {
             json_minify,
             json_validate,
             json_pick,
+            xml_format,
+            xml_minify,
+            xml_pick,
+            xml_to_struct,
+            xml_to_json,
+            json_to_xml,
             hash_text,
             uuid_v4,
             cron_explain,

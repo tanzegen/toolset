@@ -197,6 +197,18 @@ export const api = {
   jsonPick: (input: string, paths: string[]) =>
     invoke<string>("json_pick", { input, paths }),
 
+  xmlFormat: (input: string, indent: number) =>
+    invoke<string>("xml_format", { input, indent }),
+  xmlMinify: (input: string) => invoke<string>("xml_minify", { input }),
+  xmlPick: (input: string, paths: string[]) =>
+    invoke<string>("xml_pick", { input, paths }),
+  xmlToStruct: (xml: string, lang: string, rootName: string) =>
+    invoke<string>("xml_to_struct", { xml, lang, rootName }),
+  xmlToJson: (input: string, indent: number) =>
+    invoke<string>("xml_to_json", { input, indent }),
+  jsonToXml: (input: string, indent: number) =>
+    invoke<string>("json_to_xml", { input, indent }),
+
   hashText: (input: string) => invoke<HashResult>("hash_text", { input }),
   uuidV4: (count: number) => invoke<string[]>("uuid_v4", { count }),
 

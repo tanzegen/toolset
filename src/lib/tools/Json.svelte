@@ -4,8 +4,9 @@
   import SegmentedControl from "../components/SegmentedControl.svelte";
   import CopyButton from "../components/CopyButton.svelte";
   import JsonTree from "../components/JsonTree.svelte";
-  import JsonFieldTree from "../components/JsonFieldTree.svelte";
-  import { buildFieldTree, leafPaths, type FieldNode } from "../jsonfields";
+  import FieldTree from "../components/FieldTree.svelte";
+  import { buildFieldTree } from "../jsonfields";
+  import { leafPaths, type FieldNode } from "../fieldtree";
   import { cls } from "../ui";
   import { persist } from "../persist.svelte";
 
@@ -167,7 +168,7 @@
         <div class="mb-1 flex h-7 items-center"><span class={cls.label}>字段（勾选要保留的）</span></div>
         <div class="{cls.card} {cls.editorTall} overflow-auto px-1 py-2">
           {#if fieldTree?.ok && fieldTree.nodes.length}
-            <JsonFieldTree nodes={fieldTree.nodes} {picked} ontoggle={toggleNode} />
+            <FieldTree nodes={fieldTree.nodes} {picked} ontoggle={toggleNode} />
           {:else if !input.trim()}
             <span class="px-2 text-slate-400">输入对象或对象数组后在此勾选字段</span>
           {:else if fieldTree?.ok}

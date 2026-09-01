@@ -144,5 +144,16 @@
   {:else if name === "save"}
     <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
     <path d="M17 21v-8H7v8M7 3v5h8" />
+  {:else if name === "angles"}
+    <path d="M9 5 4 12l5 7" />
+    <path d="M15 5l5 7-5 7" />
+    <path d="M13.5 4 10.5 20" />
+  {:else if name === "filetags"}
+    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+    <path d="M14 2v6h6" />
+    <path d="M13.5 12 10.5 19" />
+  {:else if name === "exchange"}
+    <path d="M8 4v16M4 8l4-4 4 4" />
+    <path d="M16 20V4M12 16l4 4 4-4" />
   {/if}
 </svg>
