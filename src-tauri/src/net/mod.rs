@@ -1,10 +1,11 @@
-//! HTTP / WebSocket 客户端的接入层。
+//! HTTP / WebSocket 客户端与 SMTP 发件测试的接入层。
 //!
-//! HTTP 是无状态单次请求（`http.rs`）；WebSocket 是长连接会话（`ws.rs`），
+//! HTTP 与 SMTP 测试是无状态单次请求（`http.rs` / `smtp.rs`）；WebSocket 是长连接会话（`ws.rs`），
 //! 复用 SSH 那套「会话表 + Tauri Channel 流式」的模式：用 `Arc<DashMap>` 以便
 //! 克隆进会话任务做自清理（断开时移除自身），避免会话泄露。
 
 pub mod http;
+pub mod smtp;
 pub mod ws;
 
 use std::sync::Arc;

@@ -20,6 +20,7 @@ import PublicIp from "./tools/PublicIp.svelte";
 import DnsLookup from "./tools/DnsLookup.svelte";
 import HttpClient from "./tools/HttpClient.svelte";
 import WsClient from "./tools/WsClient.svelte";
+import SmtpTest from "./tools/SmtpTest.svelte";
 import Password from "./tools/Password.svelte";
 import Crypto from "./tools/Crypto.svelte";
 import SshTerminal from "./tools/SshTerminal.svelte";
@@ -205,6 +206,14 @@ export const tools: ToolDef[] = [
     category: "网络",
     icon: "zap",
     component: WsClient,
+  },
+  {
+    id: "smtp-test",
+    name: "SMTP 发件测试",
+    desc: "核对发件邮箱配置：逐步验证连接、加密、登录，可发送测试邮件。需联网。",
+    category: "网络",
+    icon: "mail",
+    component: SmtpTest,
   },
   {
     id: "ssh",

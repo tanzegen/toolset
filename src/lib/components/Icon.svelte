@@ -139,6 +139,9 @@
   {:else if name === "send"}
     <path d="M22 2 11 13" />
     <path d="M22 2 15 22l-4-9-9-4z" />
+  {:else if name === "mail"}
+    <rect x="3" y="5" width="18" height="14" rx="2" />
+    <path d="m3 7 9 6 9-6" />
   {:else if name === "zap"}
     <path d="M13 2 3 14h9l-1 8 10-12h-9z" />
   {:else if name === "save"}

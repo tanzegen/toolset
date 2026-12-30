@@ -18,6 +18,7 @@ pub mod naming;
 pub mod numeric;
 pub mod password;
 pub mod regextool;
+pub mod smtplog;
 pub mod sshconfig;
 pub mod subnet;
 pub mod textdiff;

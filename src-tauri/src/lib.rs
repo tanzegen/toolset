@@ -319,6 +319,8 @@ pub fn run() {
             net::ws::ws_send,
             net::ws::ws_ping,
             net::ws::ws_close,
+            // —— SMTP 发件测试 ——
+            net::smtp::smtp_test,
             // —— GitLab 仓库工具 ——
             gitlab::commands::gitlab_conn_list,
             gitlab::commands::gitlab_conn_save,

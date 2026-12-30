@@ -37,6 +37,10 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 tokio-tungstenite = { version = "0.24", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 futures-util = "0.3"
 http = "1"
+# SMTP 发件测试：TLS 同样走 rustls + ring + webpki 根证书；不启默认特性，避开 native-tls。
+# tracing 特性输出 TLS 解密后的收发内容，是协议通讯日志的来源。
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "ring", "webpki-roots", "tracing"] }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
 
 # Binlog 工具：MySQL 查询 + binlog 复制流（同一依赖）。minimal-rust=纯 Rust flate2 后端，
 # binlog=行事件解码；不启任何 TLS 特性（首版不做 TLS），避开 rustls/aws-lc-rs 的 NASM 问题。

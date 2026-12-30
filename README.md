@@ -27,6 +27,7 @@
 | 域名解析 | DoH 查询 A/AAAA/CNAME/MX/TXT/NS（端点可配置，需联网） |
 | HTTP 客户端 | 任意方法/请求头发请求、**绕过 CORS**；params/headers/body(json·raw·form)/auth(Bearer·Basic·自定义头)，环境变量 `{{var}}`、历史、保存、curl 导入/导出、响应美化与高亮搜索、可跳过 TLS 校验 |
 | WebSocket | 连接 ws/wss、自定义握手头、文本/二进制收发、消息时间线、自动重连、**心跳保活**(Ping 帧/自定义消息)、**连接事件**(连上按序自动发送初始化消息) |
+| SMTP 发件测试 | 核对发件邮箱配置：逐步验证 连接 → 加密(SSL/TLS·STARTTLS) → 登录 → 发送测试邮件，给出每步耗时、服务器原始应答与失败排查提示；展示协议通讯日志（凭据已脱敏）并可一键复制诊断信息；密码不落盘，可跳过 TLS 校验（需联网） |
 | SSH 终端 | SSH/SFTP 一体：连接管理（分组·克隆·选择性导出·主密码加密存储），多标签交互式终端 + **本地终端**(PowerShell/cmd)，SFTP 浏览/上传/下载，trzsz，搜索·复制粘贴·主机指纹 TOFU·断线退避自动重连·可自定义快捷键 |
 | 随机密码 | 自定义字符集/长度/数量/必含/排除，默认排除易混淆，CSPRNG 无偏 |
 | 加密 / 解密 | AES-256-GCM/CBC、ChaCha20-Poly1305（口令或原始密钥）+ RSA-OAEP（公私钥、可生成密钥对） |
@@ -47,7 +48,7 @@ toolset/
 │     ├─ fieldtree.ts         字段勾选树的共享模型（JSON / XML 字段提取共用）
 │     ├─ jsonfields.ts        JSON 字段树推断
 │     ├─ ssh.ts               SSH/SFTP/本地终端 命令与流式 Channel 封装
-│     ├─ net.ts               HTTP / WebSocket 客户端命令封装
+│     ├─ net.ts               HTTP / WebSocket 客户端与 SMTP 发件测试命令封装
 │     ├─ keys.svelte.ts       SSH 终端快捷键管理（长键/短键，可改可持久化）
 │     ├─ resize.ts            拖拽改宽 action（侧栏/连接列表宽度）
 │     ├─ persist.svelte.ts    工具输入跨重启持久化（localStorage）
@@ -58,16 +59,16 @@ toolset/
 │     │  │                    CopyButton / Icon / ComboBox / TzSelect / RsaKeygen /
 │     │  │                    JsonTree / XmlTree / FieldTree（JSON 与 XML 共用勾选树）
 │     │  └─ ssh/              ConnForm / TermView(xterm.js) / SftpPanel / ContextMenu / KeyBindings
-│     └─ tools/               各工具视图组件（含 SshTerminal / HttpClient / WsClient）
+│     └─ tools/               各工具视图组件（含 SshTerminal / HttpClient / WsClient / SmtpTest）
 ├─ src-tauri/                 后端（Rust）
 │  ├─ core/                   toolset-core：纯逻辑 + 单测（无 GUI/Tauri 依赖）
 │  │  └─ src/                 error/util/timestamp/cron/numeric/encoding/json/jsonstruct/
 │  │                          xml/xmlstruct/xmljson/naming/textdiff/regextool/subnet/
 │  │                          localip/hashing/password/zhconvert/crypto/vault/
-│  │                          sshconfig/httpclient
+│  │                          sshconfig/httpclient/smtplog
 │  ├─ src/lib.rs              #[tauri::command] 薄包装 + 应用装配（含 WebView2 省内存参数）
 │  ├─ src/ssh/                SSH 有状态层：会话管理 + russh 客户端 + SFTP + 本地终端(ConPTY)
-│  ├─ src/net/               HTTP 有状态层：reqwest 请求 + tokio-tungstenite WebSocket 会话
+│  ├─ src/net/               网络 I/O 层：reqwest 请求 + tokio-tungstenite WebSocket 会话 + lettre SMTP 发件测试
 │  ├─ src/main.rs             入口
 │  ├─ capabilities/           Tauri v2 权限（core + clipboard 读写 + dialog + window 主题）
 │  └─ tauri.conf.json         窗口与打包配置
